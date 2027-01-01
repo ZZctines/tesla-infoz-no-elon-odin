@@ -1,0 +1,63 @@
+=====================================================================
+ no-elon：APE 外网切断（iptables mangle）
+ 固件 2026.26.200.11 / Model 3 Intel MCU (INFOZ) x86_64
+=====================================================================
+
+ 作用
+ ----
+   切断 APE（192.168.90.103 / 192.168.90.105）的 relay 端口与转发：
+     · INPUT   链：源为该两 IP、TCP 端口 8441:8445,8885,8888,19004 → DROP
+     · FORWARD 链：源/目的 为该两 IP → DROP
+   与 17 服务 stub、odin connection 改名互不依赖，可单独执行/跳过。
+
+ 注意
+ ----
+   · 规则只在当前 MCU 会话有效，断电/重启即失效，需重跑。
+   · 第 6 节说明：如果想保留「车端数据 -> APE 上行」，除了跳过本节，
+     还要跳过 hermes-teleforce 的 stub（它才是向 192.168.90.103/105:8901/teleforce
+     转发的进程）。本 mangle 管的是 relay/转发端口，与 8901 业务上行是两回事。
+
+ ---------------------------------------------------------------- 0 前置
+   id -u                                  # 必须 0（root）
+   which iptables iptables-restore        # /usr/sbin/iptables、/usr/sbin/iptables-restore
+
+ ---------------------------------------------------------------- 1 建链
+   iptables -w -t mangle -N NO_ELON_APE_IN
+   iptables -w -t mangle -N NO_ELON_APE_FWD
+
+ ---------------------------------------------------------------- 2 INPUT 规则（relay 端口）
+   iptables -w -t mangle -A NO_ELON_APE_IN -s 192.168.90.103 -p tcp -m multiport --dports 8441:8445,8885,8888,19004 -j DROP
+   iptables -w -t mangle -A NO_ELON_APE_IN -s 192.168.90.105 -p tcp -m multiport --dports 8441:8445,8885,8888,19004 -j DROP
+
+ ---------------------------------------------------------------- 3 FORWARD 规则（源/目的 全 DROP）
+   iptables -w -t mangle -A NO_ELON_APE_FWD -s 192.168.90.103 -j DROP
+   iptables -w -t mangle -A NO_ELON_APE_FWD -d 192.168.90.103 -j DROP
+   iptables -w -t mangle -A NO_ELON_APE_FWD -s 192.168.90.105 -j DROP
+   iptables -w -t mangle -A NO_ELON_APE_FWD -d 192.168.90.105 -j DROP
+
+ ---------------------------------------------------------------- 4 挂钩
+   iptables -w -t mangle -I INPUT 1 -j NO_ELON_APE_IN
+   iptables -w -t mangle -I FORWARD 1 -j NO_ELON_APE_FWD
+
+ ---------------------------------------------------------------- 5 检查（只读）
+   iptables -w -t mangle -L NO_ELON_APE_IN -n
+   iptables -w -t mangle -L NO_ELON_APE_FWD -n
+   iptables -w -t mangle -L INPUT -n | head -5
+   iptables -w -t mangle -L FORWARD -n | head -5
+
+   期望：
+     NO_ELON_APE_IN  含 2 条 DROP（两个 APE 源 IP，TCP multiport）
+     NO_ELON_APE_FWD 含 4 条 DROP（两 IP 的 -s/-d）
+     INPUT/FORWARD   第 1 条为 -j NO_ELON_APE_IN / -j NO_ELON_APE_FWD
+
+ ---------------------------------------------------------------- 6 撤除（回退）
+   iptables -w -t mangle -D INPUT -j NO_ELON_APE_IN
+   iptables -w -t mangle -D FORWARD -j NO_ELON_APE_FWD
+   iptables -w -t mangle -F NO_ELON_APE_IN
+   iptables -w -t mangle -F NO_ELON_APE_FWD
+   iptables -w -t mangle -X NO_ELON_APE_IN
+   iptables -w -t mangle -X NO_ELON_APE_FWD
+
+ ---------------------------------------------------------------- 7 自动重建（可选）
+   若想每次会话自动重挂，可在启动脚本里重跑第 1~4 节；
+   本仓库不新增开机项，保持「断电后自动恢复。
